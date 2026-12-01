@@ -1,7 +1,8 @@
 # series-fetcher
 
-Paste **one series or season page URL** and let this small web UI extract every
-episode, resolve its video player link and queue the downloads in MeTube.
+Type a **show title (optionally with a season)** or paste a series/season page
+URL, and let this small web UI find the episodes, resolve their video player
+links and queue the downloads in MeTube.
 
 It was built for `jobbmintatv.pro`, where each episode is a separate page and
 the actual video is embedded from `videa.hu` or `indavideo.hu`. yt-dlp alone
@@ -10,6 +11,9 @@ plain video URLs to MeTube.
 
 ## Features
 
+- Searches `jobbmintatv.pro` by title (accents are stripped automatically) and
+  lets you pick the right candidate; the season page is resolved for you.
+- Falls back to `videa.hu` individual videos when no series page is found.
 - Crawls series/season index pages, follows pagination, deduplicates episodes.
 - Resolves the embedded player URL for each episode (`videa.hu`, `indavideo.hu`).
 - Windows-1250 / UTF-8 pages are decoded correctly.
@@ -43,13 +47,27 @@ Change ports in `.env` (`FETCHER_PORT`, `METUBE_PORT`) and run
 
 ## Usage
 
-1. Open the fetcher UI.
-2. Paste a series or season URL, e.g.
+### By title
+
+1. Open the fetcher UI and type a title into **Search by title**, e.g.
+   `Távoli város 99. évad` (or simply `Távoli város 99`). Accents are removed
+   automatically because the site search only matches ASCII.
+2. A list of candidates appears. **Nothing is downloaded until you click one.**
+   The matching season page URL and season number are filled in for you.
+3. Click **Find episodes** to preview, then **Send to MeTube**.
+
+The primary source is the `jobbmintatv.pro` own search. If it returns nothing,
+the `videa.hu` individual-video search is used as a fallback; those results
+appear as a single episode in the preview.
+
+### By URL
+
+1. Paste a series or season URL, e.g.
    `https://jobbmintatv.pro/online/Tavoli_varos/99_evad/`.
-3. Optionally set a season filter, a MeTube folder (`Show/Season 1`) and a
+2. Optionally set a season filter, a MeTube folder (`Show/Season 1`) and a
    filename prefix.
-4. Click **Find episodes** to preview the list.
-5. Uncheck anything you do not want, then click **Send to MeTube**.
+3. Click **Find episodes** to preview the list.
+4. Uncheck anything you do not want, then click **Send to MeTube**.
 
 Already downloaded or queued episodes are marked `SKIPPED`.
 
@@ -73,6 +91,7 @@ The URL patterns live at the top of `app.py`:
 - `SEASON_RE` — season index page
 - `PAGE_RE` — pagination
 - `source_info()` — maps an embedded player URL to a downloadable URL
+- `search_jobbmintatv()` / `search_videa()` — title search sources
 
 Add your patterns there, then `docker compose restart fetcher`. The video host
 must be supported by the yt-dlp version inside the pinned MeTube image.

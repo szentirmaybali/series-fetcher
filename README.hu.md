@@ -1,8 +1,9 @@
 # series-fetcher — magyar leírás
 
-Egyetlen sorozat- vagy évadoldal URL-jét kell csak megadni. A szedő kiszedi az
-összes epizódot, kideríti a beágyazott lejátszót (`videa.hu`, `indavideo.hu`),
-és átadja a letöltést a saját MeTube-példánynak.
+Elég egy címet megadni (akár évadszámmal), vagy egy sorozat-/évadoldal URL-jét.
+A szedő megtalálja a hozzá tartozó oldalt, kiszedi az összes epizódot, kideríti
+a beágyazott lejátszót (`videa.hu`, `indavideo.hu`), és átadja a letöltést a
+saját MeTube-példánynak.
 
 ## Telepítés
 
@@ -25,6 +26,20 @@ Portok módosítása: `.env` → `FETCHER_PORT`, `METUBE_PORT`, majd
 `docker compose up -d`.
 
 ## Használat
+
+### Cím alapján
+
+1. A **Cím alapján keresés** mezőbe írd be a címet, pl. `Távoli város 99. évad`
+   (vagy `Távoli város 99`). Az ékezeteket a szedő maga eltávolítja.
+2. Megjelennek a jelöltek — **addig nem történik letöltés, amíg nem kattints
+   egyre**. A megfelelő évadoldal és évadszám automatikusan bekerül a mezőkbe.
+3. **Epizódok keresése** → előnézet, majd **Küldés a MeTube-nak**.
+
+A címkeresés a `jobbmintatv.pro` saját keresőjét használja. Ha ott nincs találat,
+a `videa.hu` egyedi videói között keres tartalékként; ezek egyetlen epizódként
+jelennek meg az előnézetben.
+
+### URL alapján
 
 1. Illeszd be a sorozat- vagy évadoldal URL-jét, pl.
    `https://jobbmintatv.pro/online/Tavoli_varos/99_evad/`.

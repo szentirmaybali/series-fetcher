@@ -10,6 +10,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -37,6 +38,10 @@ PAGE_RE = re.compile(
 )
 EMBED_ANY_RE = re.compile(r"(?:videa(?:kid)?|embed\.indavideo)\.hu/[^\"'\s<>]+", re.I)
 INDA_ID_RE = re.compile(r"indavideo\.hu/player/video/([^/?#]+)", re.I)
+SEARCH_ITEM_RE = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.I | re.S)
+ATTR_HREF_RE = re.compile(r"href\s*=\s*([\"'])(.*?)\1", re.I | re.S)
+ATTR_TITLE_RE = re.compile(r"\btitle\s*=\s*([\"'])(.*?)\1", re.I | re.S)
+TAG_RE = re.compile(r"<[^>]+>")
 
 _lock = threading.Lock()
 
@@ -45,7 +50,7 @@ def log(msg):
     print(f"[series-fetcher] {msg}", flush=True)
 
 
-def fetch(url, timeout=20):
+def fetch(url, timeout=20, encoding=None):
     req = urllib.request.Request(
         url,
         headers={"User-Agent": UA, "Accept-Language": "hu-HU,hu;q=0.9,en;q=0.8"},
@@ -53,7 +58,8 @@ def fetch(url, timeout=20):
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read(3_000_000)
         final = resp.geturl()
-        encoding = resp.headers.get_content_charset()
+        charset = resp.headers.get_content_charset()
+    encoding = encoding or charset
     if not encoding:
         match = re.search(rb"charset=[\"']?([\w-]+)", raw[:4096], re.I)
         encoding = match.group(1).decode("ascii", "ignore") if match else "utf-8"
@@ -117,6 +123,190 @@ def clean_title(body, season, episode):
     title = re.sub(r"\s*\|\s*jobbmintatv\.pro.*$", "", title, flags=re.I)
     title = re.sub(r"\s+", " ", title).strip()
     return title or f"S{season}E{episode:02d}"
+
+
+def strip_accents(value):
+    """Távoli város -> Tavoli varos (the site search only matches ASCII)."""
+    decomposed = unicodedata.normalize("NFKD", value or "")
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def compare_key(value):
+    key = strip_accents(value).lower()
+    key = re.sub(r"[\W_]+", " ", key, flags=re.U)
+    return re.sub(r"\s+", " ", key).strip()
+
+
+def split_title_season(query):
+    """Accept 'Távoli város 99', 'Távoli város 99. évad' or 'S99'."""
+    text = re.sub(r"\s+", " ", (query or "").strip())
+    patterns = (
+        r"\bs\s*(\d{1,3})\s*$",
+        r"\b(\d{1,3})\s*\.?\s*(?:évad|evad)\s*$",
+        r"\s+(\d{1,3})\s*$",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.I)
+        if match:
+            return text[: match.start()].strip(), str(int(match.group(1)))
+    return text, ""
+
+
+def score_match(query, label, slug=""):
+    wanted = compare_key(query)
+    title = compare_key(label)
+    path = compare_key(slug)
+    if not wanted:
+        return 0
+    if wanted == title or wanted == path:
+        return 100
+    if wanted in title or wanted in path:
+        return 75
+    tokens = [token for token in wanted.split() if len(token) > 2]
+    if not tokens:
+        return 0
+    hits = sum(1 for token in tokens if token in title or token in path)
+    return int(70 * hits / len(tokens))
+
+
+def link_text(fragment):
+    text = htmlmod.unescape(TAG_RE.sub(" ", fragment or ""))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def find_season_links(show_url):
+    """Map season numbers to season pages found on a series page."""
+    try:
+        body, final = fetch(show_url, timeout=15)
+    except Exception as exc:
+        return {}, str(exc)
+    parsed = urllib.parse.urlparse(final)
+    match = re.search(r"/online/([^/]+)", parsed.path)
+    show = match.group(1).lower() if match else None
+    found = {}
+    for href_match in HREF_RE.findall(body):
+        target = normalize(href_match[1], final)
+        season_match = SEASON_RE.search(target)
+        if not season_match:
+            continue
+        if show and season_match.group("show").lower() != show:
+            continue
+        found.setdefault(int(season_match.group("season")), target)
+    return found, None
+
+
+def search_jobbmintatv(title, season=None):
+    query = strip_accents(title).strip()
+    if not query:
+        return [], None
+    url = "https://jobbmintatv.pro/ajax.php?keres=" + urllib.parse.quote(query)
+    try:
+        body, final = fetch(url, timeout=15, encoding="cp1250")
+    except Exception as exc:
+        return [], f"jobbmintatv.pro keresés: {exc}"
+
+    candidates = {}
+    for attrs, inner in SEARCH_ITEM_RE.findall(body):
+        href_match = ATTR_HREF_RE.search(attrs)
+        if not href_match:
+            continue
+        target = normalize(href_match[2], final)
+        path = urllib.parse.urlparse(target).path
+        if "/online/" not in path:
+            continue
+        slug_match = re.search(r"/online/([^/]+)", path)
+        slug = slug_match.group(1) if slug_match else ""
+        label = link_text(inner)
+        title_match = ATTR_TITLE_RE.search(attrs)
+        if title_match:
+            label = label or htmlmod.unescape(title_match[2]).strip()
+        score = score_match(title, label, slug)
+        if score < 20:
+            continue
+        key = target.rstrip("/").lower()
+        candidates[key] = {
+            "kind": "show",
+            "title": label or slug.replace("_", " "),
+            "url": target,
+            "slug": slug,
+            "score": score,
+            "seasons": [],
+            "season_url": None,
+        }
+
+    ordered = sorted(candidates.values(), key=lambda item: (-item["score"], item["title"]))[:8]
+    warnings = []
+    for candidate in ordered:
+        seasons, error = find_season_links(candidate["url"])
+        if error:
+            warnings.append(f"{candidate['title']}: {error}")
+            continue
+        candidate["seasons"] = sorted(seasons)
+        if season and int(season) in seasons:
+            candidate["season_url"] = seasons[int(season)]
+    return ordered, warnings
+
+
+def search_videa(title):
+    url = "https://videa.hu/kereses/" + urllib.parse.quote(title)
+    try:
+        body, final = fetch(url, timeout=20)
+    except Exception as exc:
+        return [], f"videa.hu keresés: {exc}"
+
+    candidates = {}
+    for attrs, inner in SEARCH_ITEM_RE.findall(body):
+        href_match = ATTR_HREF_RE.search(attrs)
+        if not href_match:
+            continue
+        target = normalize(href_match[2], final)
+        video_id = videa_id(target)
+        if not video_id:
+            continue
+        label = link_text(inner)
+        title_match = ATTR_TITLE_RE.search(attrs)
+        if title_match:
+            label = label or htmlmod.unescape(title_match[2]).strip()
+        score = score_match(title, label, "")
+        if score < 20:
+            continue
+        candidates[video_id] = {
+            "kind": "video",
+            "title": label or f"Videa {video_id}",
+            "url": f"https://videa.hu/player?v={video_id}",
+            "video_id": video_id,
+            "score": score,
+            "seasons": [],
+            "season_url": None,
+        }
+    ordered = sorted(candidates.values(), key=lambda item: (-item["score"], item["title"]))[:8]
+    return ordered, []
+
+
+def search_candidates(title, season=None):
+    query, extracted = split_title_season(title)
+    season = str(season).strip() if season else extracted
+    if len(query) < 3:
+        raise ValueError("Adj meg legalább 3 karakteres címet")
+
+    found, warnings = search_jobbmintatv(query, season)
+    source = "jobbmintatv.pro"
+    if not found:
+        found, fallback_warnings = search_videa(query)
+        warnings.extend(fallback_warnings)
+        source = "videa.hu (tartalék)" if found else source
+    for candidate in found:
+        candidate["season"] = season
+
+    log(f"title search: '{query}' évad={season or '-'} → {len(found)} jelölt ({source})")
+    return {
+        "query": query,
+        "season": season,
+        "source": source,
+        "count": len(found),
+        "candidates": found,
+        "warnings": warnings[:10],
+    }
 
 
 def scan(url, season_filter=None):
@@ -314,9 +504,19 @@ th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #2a303a}
 th{color:#9aa3b2} .tag{font-family:monospace;color:#7dd3fc}
 #log{white-space:pre-wrap;background:#0c0f14;border:1px solid #2a303a;border-radius:8px;padding:12px;margin-top:18px;font-size:.85rem;max-height:260px;overflow:auto}
 .ok{color:#4ade80}.skip{color:#fbbf24}.err{color:#f87171}
+.search-box{border:1px solid #2a303a;border-radius:8px;padding:12px;margin-top:16px;background:#161a21}
+.candidate{display:flex;gap:10px;align-items:center;padding:9px 10px;margin-top:6px;background:#1b2029;border:1px solid #333b48;border-radius:8px;cursor:pointer}
+.candidate:hover{border-color:#3b82f6} .candidate .name{flex:1} .candidate .meta{color:#9aa3b2;font-size:.8rem}
+.badge{font-size:.75rem;color:#7dd3fc;border:1px solid #2a303a;border-radius:999px;padding:1px 7px;white-space:nowrap}
 </style></head><body>
 <h1>Sorozatfelderítő → MeTube</h1>
 <p>Egy sorozat- vagy évadoldal URL-jéből kiszedi az epizódokat, és a támogatott lejátszókat beteszi a MeTube sorába.</p>
+<div class="search-box">
+<label>Cím alapján keresés (pl. „Távoli város 99. évad")</label>
+<input id="titleQuery" placeholder="Távoli város 99. évad">
+<button id="titleSearchBtn" class="alt">Keresés cím alapján</button>
+<div id="candidates"></div>
+</div>
 <label>Sorozat / évad URL</label>
 <input id="url" placeholder="https://jobbmintatv.pro/online/Tavoli_varos/99_evad/">
 <label>Évad száma (opcionális, pl. 99)</label><input id="season" placeholder="mindegyik">
@@ -329,6 +529,49 @@ th{color:#9aa3b2} .tag{font-family:monospace;color:#7dd3fc}
 let found=[];
 const out=(t)=>{const l=document.getElementById('log');l.textContent+=t+'\\n';l.scrollTop=l.scrollHeight};
 const value=(id)=>document.getElementById(id).value.trim();
+const esc=(s)=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const render=(eps)=>{
+  found=eps||[];
+  const tbody=document.querySelector('#table tbody'); tbody.innerHTML='';
+  found.forEach((e,i)=>{const tr=document.createElement('tr');
+    tr.innerHTML=`<td><input type="checkbox" checked data-i="${i}"></td><td>${esc(e.label)}</td><td>${esc(e.title)}</td><td class="tag">${esc(e.id)}</td>`;
+    tbody.appendChild(tr)});
+  document.getElementById('table').hidden=found.length===0;
+  document.getElementById('queueBtn').disabled=found.length===0;
+  const toggleBtn=document.getElementById('toggleBtn');
+  toggleBtn.disabled=found.length===0;
+  toggleBtn.textContent=found.length?'Kijelölés megszüntetése':'Összes kijelölése';
+};
+document.getElementById('titleSearchBtn').onclick=async()=>{
+  const btn=this; btn.disabled=true;
+  const box=document.getElementById('candidates'); box.innerHTML='';
+  out('Címkeresés folyamatban...');
+  try{
+    const r=await fetch('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({title:value('titleQuery'),season:value('season')})});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||r.statusText);
+    out(`${d.count} jelölt (${d.source})${d.season?' – évad: '+d.season:''}`);
+    (d.warnings||[]).forEach(w=>out('⚠ '+w));
+    d.candidates.forEach(c=>{
+      const div=document.createElement('div'); div.className='candidate';
+      const info=c.kind==='video'?'közvetlen videó':(c.seasons.length?'Évadok: '+c.seasons.slice(0,12).join(', '):'sorozatoldal');
+      div.innerHTML=`<span class="badge">${c.kind==='video'?'videa':'jobbmintatv'}</span><span class="name">${esc(c.title)}</span><span class="meta">${esc(info)}</span>`;
+      div.onclick=()=>chooseCandidate(c);
+      box.appendChild(div);
+    });
+  }catch(e){out('Hiba: '+e.message)} finally{btn.disabled=false}
+};
+const chooseCandidate=(c)=>{
+  if(c.kind==='video'){
+    render([{id:c.video_id,season:0,episode:0,label:'Videa',title:c.title,page:c.url,url:c.url}]);
+    out('Kiválasztva: '+c.title+' — közvetlen videó az előnézetben.');
+    return;
+  }
+  document.getElementById('url').value=c.season_url||c.url;
+  document.getElementById('season').value=c.season_url?c.season:'';
+  out('Kiválasztva: '+c.title+' → felderítés indítása.');
+  document.getElementById('scanBtn').click();
+};
 document.getElementById('scanBtn').onclick=async()=>{
   const btn=this; btn.disabled=true; document.getElementById('log').textContent=''; found=[];
   out('Keresés folyamatban...');
@@ -340,15 +583,7 @@ document.getElementById('scanBtn').onclick=async()=>{
     found=d.episodes||[];
     out(`${d.count} epizód találva, ${d.pages_scanned} oldal átvizsgálva.`);
     (d.warnings||[]).forEach(w=>out('⚠ '+w));
-    const tbody=document.querySelector('#table tbody'); tbody.innerHTML='';
-    found.forEach((e,i)=>{const tr=document.createElement('tr');
-      tr.innerHTML=`<td><input type="checkbox" checked data-i="${i}"></td><td>${e.label}</td><td>${e.title.replace(/</g,'&lt;')}</td><td class="tag">${e.id}</td>`;
-      tbody.appendChild(tr)});
-    document.getElementById('table').hidden=found.length===0;
-    document.getElementById('queueBtn').disabled=found.length===0;
-    const toggleBtn=document.getElementById('toggleBtn');
-    toggleBtn.disabled=found.length===0;
-    toggleBtn.textContent='Kijelölés megszüntetése';
+    render(found);
   }catch(e){out('Hiba: '+e.message)} finally{btn.disabled=false}
 };
 const boxes=()=>[...document.querySelectorAll('#table tbody input[type=checkbox]')];
@@ -409,6 +644,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = self.body_json()
             if path == "/api/scan":
                 self.send_json(200, scan(payload.get("url", ""), payload.get("season")))
+            elif path == "/api/search":
+                self.send_json(200, search_candidates(payload.get("title", ""), payload.get("season")))
             elif path == "/api/queue":
                 self.send_json(200, queue(payload.get("episodes", []), payload.get("folder", ""), payload.get("prefix", "")))
             else:
