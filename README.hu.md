@@ -1,0 +1,46 @@
+# series-fetcher — magyar leírás
+
+Egyetlen sorozat- vagy évadoldal URL-jét kell csak megadni. A szedő kiszedi az
+összes epizódot, kideríti a beágyazott lejátszót (`videa.hu`, `indavideo.hu`),
+és átadja a letöltést a saját MeTube-példánynak.
+
+## Telepítés
+
+```bash
+git clone https://github.com/szentirmaybali/series-fetcher.git
+cd series-fetcher
+./install.sh
+```
+
+A telepítő létrehozza a mappákat, a `.env`-t a `.env.example` alapján (600 jog),
+lehúzza a rögzített image-eket, és elindítja a két konténert. Ha nincs Docker,
+a hivatalos telepítővel feltelepíti — a sudo-jelszót te géped be.
+
+UI-k:
+
+- Szedő: <http://localhost:3000/>
+- MeTube: <http://localhost:8086/>
+
+Portok módosítása: `.env` → `FETCHER_PORT`, `METUBE_PORT`, majd
+`docker compose up -d`.
+
+## Használat
+
+1. Illeszd be a sorozat- vagy évadoldal URL-jét, pl.
+   `https://jobbmintatv.pro/online/Tavoli_varos/99_evad/`.
+2. Opcionális: évadszám, célmappa, fájlnév-előtag.
+3. **Epizódok keresése** → előnézet.
+4. **Küldés a MeTube-nak** → a kijelölt epizódok a sorba kerülnek.
+
+A már kész vagy sorba álló epizódok `SKIPPED` jelzéssel kimaradnak.
+
+## Megjegyzések
+
+- A felderítő mintái az `app.py` elején vannak (`EP_RE`, `SEASON_RE`, `PAGE_RE`,
+  `source_info()`). Más oldal támogatásához ezeket kell kiegészíteni.
+- A videó hostot a MeTube-ban lévő yt-dlp-nek is támogatnia kell.
+- Egyik szolgáltatásnak sincs hitelesítése — csak megbízható LAN-on vagy VPN
+  mögött használd, ne tedd ki közvetlenül az internetre.
+- Leállítás, adatok megőrzésével: `docker compose down`.
+
+Részletesebb angol leírás: [README.md](README.md).

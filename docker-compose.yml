@@ -1,0 +1,49 @@
+services:
+  metube:
+    image: ghcr.io/alexta69/metube@sha256:c423654da5b9d29b02a8092713607b906d63d17fd7e0a2f52228218a0d3e2a7b
+    container_name: series-fetcher-metube
+    restart: unless-stopped
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-Europe/Budapest}
+      - DOWNLOAD_DIR=/downloads
+      - STATE_DIR=/downloads/.metube
+    volumes:
+      - ${DOWNLOAD_DIR:-./downloads}:/downloads
+      - ${METUBE_STATE_DIR:-./metube-state}:/downloads/.metube
+    ports:
+      - "${METUBE_PORT:-8086}:8081"
+    networks:
+      - seriesnet
+
+  fetcher:
+    image: python:3.14-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+    container_name: series-fetcher-app
+    command: ["python", "/app/app.py"]
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Europe/Budapest}
+      - METUBE_URL=http://series-fetcher-metube:8081
+      - PORT=3000
+      - MAX_PAGES=${MAX_PAGES:-12}
+      - FETCH_WORKERS=${FETCH_WORKERS:-4}
+      - STATE_DIR=/app/state
+    volumes:
+      - ./app.py:/app/app.py:ro
+      - ${FETCHER_STATE_DIR:-./fetcher-state}:/app/state
+    ports:
+      - "${FETCHER_PORT:-3000}:3000"
+    depends_on:
+      - metube
+    networks:
+      - seriesnet
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  seriesnet:

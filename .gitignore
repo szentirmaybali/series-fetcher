@@ -1,0 +1,12 @@
+# Local configuration and runtime data — never commit
+.env
+.env.*
+!.env.example
+downloads/
+metube-state/
+fetcher-state/
+backups/
+service_ports
+service_ports.txt
+*.log
+.DS_Store
