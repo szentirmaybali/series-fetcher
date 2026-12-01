@@ -322,7 +322,7 @@ th{color:#9aa3b2} .tag{font-family:monospace;color:#7dd3fc}
 <label>Évad száma (opcionális, pl. 99)</label><input id="season" placeholder="mindegyik">
 <label>Célmappa a MeTube-ban (opcionális)</label><input id="folder" placeholder="Tavoli_varos/99_evad">
 <label>Fájlnév-előtag (opcionális)</label><input id="prefix" placeholder="">
-<div><button id="scanBtn">Epizódok keresése</button><button id="queueBtn" class="alt" disabled>Küldés a MeTube-nak</button></div>
+<div><button id="scanBtn">Epizódok keresése</button><button id="toggleBtn" class="alt" disabled>Összes kijelölése</button><button id="queueBtn" class="alt" disabled>Küldés a MeTube-nak</button></div>
 <table id="table" hidden><thead><tr><th></th><th>Epizód</th><th>Cím</th><th>Videa ID</th></tr></thead><tbody></tbody></table>
 <div id="log"></div>
 <script>
@@ -346,8 +346,18 @@ document.getElementById('scanBtn').onclick=async()=>{
       tbody.appendChild(tr)});
     document.getElementById('table').hidden=found.length===0;
     document.getElementById('queueBtn').disabled=found.length===0;
+    const toggleBtn=document.getElementById('toggleBtn');
+    toggleBtn.disabled=found.length===0;
+    toggleBtn.textContent='Kijelölés megszüntetése';
   }catch(e){out('Hiba: '+e.message)} finally{btn.disabled=false}
 };
+const boxes=()=>[...document.querySelectorAll('#table tbody input[type=checkbox]')];
+const syncToggle=()=>{const b=boxes(); document.getElementById('toggleBtn').textContent=(b.length&&b.every(x=>x.checked))?'Kijelölés megszüntetése':'Összes kijelölése'};
+document.getElementById('toggleBtn').onclick=()=>{
+  const b=boxes(); const selectAll=!b.every(x=>x.checked);
+  b.forEach(x=>x.checked=selectAll); syncToggle();
+};
+document.querySelector('#table tbody').addEventListener('change',(e)=>{if(e.target.matches('input[type=checkbox]')) syncToggle()});
 document.getElementById('queueBtn').onclick=async()=>{
   const chosen=[...document.querySelectorAll('#table tbody input:checked')].map(x=>found[+x.dataset.i]);
   if(!chosen.length){out('Nincs kijelölt epizód.');return}

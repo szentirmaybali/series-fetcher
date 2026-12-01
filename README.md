@@ -14,6 +14,7 @@ plain video URLs to MeTube.
 - Resolves the embedded player URL for each episode (`videa.hu`, `indavideo.hu`).
 - Windows-1250 / UTF-8 pages are decoded correctly.
 - Preview the episode list before queueing anything.
+- One-click **select all / clear selection** toggle with a dynamic label.
 - Skips videos already present in MeTube's history or already queued.
 - Optional target folder and filename prefix per batch.
 - Ships with its **own pinned MeTube instance** — no existing stack required.

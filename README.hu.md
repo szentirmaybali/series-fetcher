@@ -30,7 +30,9 @@ Portok módosítása: `.env` → `FETCHER_PORT`, `METUBE_PORT`, majd
    `https://jobbmintatv.pro/online/Tavoli_varos/99_evad/`.
 2. Opcionális: évadszám, célmappa, fájlnév-előtag.
 3. **Epizódok keresése** → előnézet.
-4. **Küldés a MeTube-nak** → a kijelölt epizódok a sorba kerülnek.
+4. Az **Összes kijelölése / Kijelölés megszüntetése** kapcsolóval egy kattintásra
+   kijelölhető vagy törölhető a teljes lista.
+5. **Küldés a MeTube-nak** → a kijelölt epizódok a sorba kerülnek.
 
 A már kész vagy sorba álló epizódok `SKIPPED` jelzéssel kimaradnak.
 
